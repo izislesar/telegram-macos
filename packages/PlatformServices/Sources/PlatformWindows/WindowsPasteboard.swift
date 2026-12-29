@@ -171,8 +171,8 @@ public final class WindowsPasteboard: PlatformPasteboard {
     public func deferredPNG() -> (() -> Data?)? {
         let sequence = transport.sequenceNumber
         let formats = transport.availableFormats()
-        guard formats == [.dib] || formats == [.dibV5] else { return nil }
-        guard transport.sequenceNumber == sequence, let raw = transport.read(formats[0]) else { return { nil } }
+        guard let format = [.dibV5, .dib].first(where: formats.contains) else { return nil }
+        guard transport.sequenceNumber == sequence, let raw = transport.read(format) else { return { nil } }
         return { WindowsClipboardCodec.decodeDIBToPNG(raw) }
     }
 

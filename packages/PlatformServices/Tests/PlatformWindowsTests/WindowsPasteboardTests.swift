@@ -544,7 +544,7 @@ final class WindowsPasteboardTests: XCTestCase {
         var dib24 = makeDIBHeader(size: 40, width: 1, height: 2, bitCount: 24, compression: 0)
         dib24.append(contentsOf: [0, 0, 255, 0])
         dib24.append(contentsOf: [255, 0, 0, 0])
-        transport.setExternal([WindowsClipboardEntry(format: .dib, data: dib24)])
+        transport.setExternal([WindowsClipboardEntry(format: .dib, data: dib24), WindowsClipboardEntry(format: .canIncludeInHistory, data: Data([0, 0, 0, 0]))])
         XCTAssertTrue(pasteboard.canReadImage)
         XCTAssertEqual(pasteboard.types, [.png])
         let png24 = try XCTUnwrap(pasteboard.data(forType: .png))
