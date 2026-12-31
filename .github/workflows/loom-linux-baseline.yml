@@ -18,7 +18,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     env:
-      TELEGRAM_SHA: 3cace2fbf3422f2cab91ddc4b0ba355334d89b71
+      TELEGRAM_SHA: 7a434b0d8af2a2f683a6bbe252308fe49484f265
       LOOM_SHA: 6458d6b3449344ccd35268f26c08156e1bf02de0
       ENGINE_SHA: ddab7481048eeec8411ffd583d2d51854ec76842
       SWIFT_IMAGE: swift:6.4.4-noble@sha256:bebbd782deedca01bba833c13bc9c59fdedfe021d6ef297d257e2ea316998a64
@@ -26,7 +26,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: TelegramMessenger/telegram-macos
-          ref: 3cace2fbf3422f2cab91ddc4b0ba355334d89b71
+          ref: 7a434b0d8af2a2f683a6bbe252308fe49484f265
           path: telegram-src
           persist-credentials: false
           fetch-depth: 1
