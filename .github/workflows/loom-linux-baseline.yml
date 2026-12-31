@@ -18,15 +18,15 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     env:
-      TELEGRAM_SHA: 7a434b0d8af2a2f683a6bbe252308fe49484f265
-      LOOM_SHA: 6458d6b3449344ccd35268f26c08156e1bf02de0
+      TELEGRAM_SHA: 0123716a6505e43614263c29a930260c99d22318
+      LOOM_SHA: 2432c97e28c556e8b8717e3916e98d4467e08bb6
       ENGINE_SHA: ddab7481048eeec8411ffd583d2d51854ec76842
       SWIFT_IMAGE: swift:6.4.4-noble@sha256:bebbd782deedca01bba833c13bc9c59fdedfe021d6ef297d257e2ea316998a64
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: TelegramMessenger/telegram-macos
-          ref: 7a434b0d8af2a2f683a6bbe252308fe49484f265
+          ref: 0123716a6505e43614263c29a930260c99d22318
           path: telegram-src
           persist-credentials: false
           fetch-depth: 1
@@ -120,18 +120,46 @@ jobs:
           mkdir -m 700 -p "$HOME" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_CACHE_HOME" "$XDG_RUNTIME_DIR" "$private/account" "$private/seed"
           tar -xzf /package/Telegram-linux-x86_64.tar.gz -C "$private"
           export TG_OFFLINE_SEED_MESSAGES=1
-          timeout 90s xvfb-run -a -s '-screen 0 1280x800x24' dbus-run-session -- \
-            "$private/Telegram-linux-x86_64/Telegram" --root "$private/account" --sample "$private/seed" \
-            --day --size 900x640 --open settings.network_usage --wait 2 \
+          app="$private/Telegram-linux-x86_64/Telegram"
+          # The upstream sample tests explicitly allow 30s for the asynchronous
+          # account seed. Reuse its documented synthetic peer; no real user data.
+          timeout 120s xvfb-run -a -s '-screen 0 1600x1000x24' dbus-run-session -- \
+            "$app" --root "$private/account" --sample "$private/seed" \
+            --day --size 1100x720 --open chat.screen --peer 7770002 --wait 10 --wait 10 --wait 10 \
+            --shot /evidence/chat.png --tree /evidence/chat-tree.json
+          timeout 120s xvfb-run -a -s '-screen 0 1600x1000x24' dbus-run-session -- \
+            "$app" --root "$private/account" --sample "$private/seed" \
+            --day --size 1100x720 --open settings.network_usage --wait 10 --wait 10 --wait 10 \
             --shot /evidence/sample.png --tree /evidence/sample-tree.json
+          for name in chat sample; do
+            tesseract "/evidence/$name.png" "/evidence/$name-ocr" -l eng 2>/dev/null
+          done
           python3 - <<'PY'
           import json
+          import re
           from pathlib import Path
-          assert Path("/evidence/sample.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
-          tree=json.loads(Path("/evidence/sample-tree.json").read_text())
-          def reset(x):
-              return isinstance(x,dict) and (x.get("id")=="reset" or any(reset(v) for v in x.values())) or isinstance(x,list) and any(reset(v) for v in x)
-          assert reset(tree), "Network Usage Reset control missing"
+          def nodes(x):
+              if isinstance(x,dict):
+                  yield x
+                  for v in x.values(): yield from nodes(v)
+              elif isinstance(x,list):
+                  for v in x: yield from nodes(v)
+          def inspect(stem):
+              assert Path(f"/evidence/{stem}.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
+              tree=json.loads(Path(f"/evidence/{stem}-tree.json").read_text())
+              visible=[e for e in nodes(tree) if e.get("visible") is True]
+              text="\n".join(str(e.get("text","")) for e in visible)
+              ocr=Path(f"/evidence/{stem}-ocr.txt").read_text()
+              assert "Log in to Telegram by QR Code" not in text, f"{stem}: visible sign-in"
+              assert not re.search(r"log\s+in\s+to\s+telegram|scan\s+this\s+code",ocr,re.I), f"{stem}: sign-in detected in screenshot"
+              return visible,text,ocr
+          chat,text,ocr=inspect("chat")
+          assert any(e.get("id")=="screen.header" for e in chat), "Visible chat header missing"
+          assert "Write a message" in text, "Visible compose placeholder missing"
+          sample,text,ocr=inspect("sample")
+          assert any(e.get("id")=="reset" for e in sample), "Visible Network Usage Reset control missing"
+          # OCR is retained for review; a human must inspect the PNGs before
+          # claiming visual acceptance or testing an actual proposed PR.
           PY
           SMOKE
       - name: Save lightweight sample-only evidence
