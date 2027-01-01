@@ -1,7 +1,7 @@
 # Fork-only baseline; never propose this CI file upstream.
 # Build recipe based on upstream TelegramHost README and IMBACOD's successful
 # public run 52173260138. No real account, secrets or paid runner.
-name: Loom Linux offline baseline
+name: Loom Linux draft 9383 validation
 on:
   push:
     branches: [ci/loom-linux-baseline-20261231]
@@ -18,15 +18,15 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     env:
-      TELEGRAM_SHA: 0123716a6505e43614263c29a930260c99d22318
-      LOOM_SHA: 2432c97e28c556e8b8717e3916e98d4467e08bb6
-      ENGINE_SHA: ddab7481048eeec8411ffd583d2d51854ec76842
+      TELEGRAM_SHA: 758fc5e8776c8a36aa0476b6f14f7a1ae20e94e0
+      LOOM_SHA: 8ccdb0bb298d1227c2c3226eb81057c8b82c562b
+      ENGINE_SHA: d5a326079a3a64df6dc82495d5d7dfd6c0441492
       SWIFT_IMAGE: swift:6.4.4-noble@sha256:bebbd782deedca01bba833c13bc9c59fdedfe021d6ef297d257e2ea316998a64
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: TelegramMessenger/telegram-macos
-          ref: 0123716a6505e43614263c29a930260c99d22318
+          ref: 758fc5e8776c8a36aa0476b6f14f7a1ae20e94e0
           path: telegram-src
           persist-credentials: false
           fetch-depth: 1
@@ -100,10 +100,211 @@ jobs:
             swift --version
             rustc --version
           } > /evidence/provenance.txt
+          # Public PR #9383 e8b103a03da11e58a25fa9b6239c87a7dbde406b patch; don't modify its branch.
+          cat > /evidence/pr-9383.patch <<'PR_PATCH'
+          diff --git a/packages/AvatarEditorUI/Sources/AvatarEditorUI/FrameSequence/VideoAvatarCommand.swift b/packages/AvatarEditorUI/Sources/AvatarEditorUI/FrameSequence/VideoAvatarCommand.swift
+          --- a/packages/AvatarEditorUI/Sources/AvatarEditorUI/FrameSequence/VideoAvatarCommand.swift
+          +++ b/packages/AvatarEditorUI/Sources/AvatarEditorUI/FrameSequence/VideoAvatarCommand.swift
+          @@ -32,10 +32,6 @@ struct VideoAvatarCrop: Equatable {
+           struct VideoAvatarTrim: Equatable {
+               let start: Double
+               let end: Double
+          -
+          -    func playhead(at seconds: Double, duration: Double) -> Double? {
+          -        seconds.isFinite ? min(end, max(start, seconds / duration)) : nil
+          -    }
+           }
+           
+           enum VideoAvatarCommand: Equatable {
+          @@ -52,7 +48,7 @@ enum VideoAvatarCommand: Equatable {
+                   }
+                   switch name {
+                   case "playback":
+          -            guard args.count >= 4, let trim = trim(at: 0), let position = args[2].asDouble else { return nil }
+          +            guard args.count >= 4, let trim = trim(at: 0), let position = args[2].asDouble, position.isFinite else { return nil }
+                       self = .playback(trim, position: position, playing: args[3].isTruthy)
+                   case "thumbnails":
+                       guard args.count >= 4, let crop = VideoAvatarCrop(args[0], size: args[1]), let count = args[2].asInt, count > 0, let tile = args[3].asDouble, tile > 0 else { return nil }
+          diff --git a/packages/AvatarEditorUI/Sources/AvatarEditorUI/Loom/avatar.video.loom b/packages/AvatarEditorUI/Sources/AvatarEditorUI/Loom/avatar.video.loom
+          --- a/packages/AvatarEditorUI/Sources/AvatarEditorUI/Loom/avatar.video.loom
+          +++ b/packages/AvatarEditorUI/Sources/AvatarEditorUI/Loom/avatar.video.loom
+          @@ -24,7 +24,7 @@ state caption = ""
+           state crop = nil
+           state rangeStart = 0.0
+           state rangeEnd = nil
+          -state playhead = 0.0
+          +state playheadSeconds = 0.0
+           state still = nil
+           state paused = false
+           state seeking = false
+          @@ -53,6 +53,7 @@ func playerTop() {
+           func minimumTrim() = min(1.0, 1.0 / (videoDuration ?? 10.0))
+           func maximumTrim() = min(1.0, 10.0 / (videoDuration ?? 10.0))
+           func currentRangeEnd() = rangeEnd ?? (videoDuration != nil ? maximumTrim() : nil)
+          +func normalizedPlayhead() = videoDuration != nil ? bound(playheadSeconds / videoDuration, rangeStart, currentRangeEnd()) : rangeStart
+           func defaultCrop() = square(round((videoWidth() - cropLimit()) / 2), round((videoHeight() - cropLimit()) / 2), cropLimit())
+           func cropLimit() = min(videoWidth(), videoHeight())
+           func cropSize() = ["width": videoWidth(), "height": videoHeight()]
+          @@ -100,7 +101,7 @@ on reappear() {
+           }
+           
+           on startPlayback() {
+          -    if paused { emit("seek", seeking ? playhead : rangeStart) }
+          +    if paused { emit("seek", seeking ? normalizedPlayhead() : rangeStart) }
+               else { emit("play", rangeStart) }
+           }
+           
+          @@ -275,7 +276,7 @@ on previewFly(request) {
+           on previewDone(request, success) {
+               if !closed && request == previewRequest {
+                   preview = success ? "settled" : "none"
+          -        if resumeAfterPreview && paused && seeking { emit("play", success ? still : playhead) }
+          +        if resumeAfterPreview && paused && seeking { emit("play", success ? still : normalizedPlayhead()) }
+               }
+           }
+           
+          @@ -376,7 +377,7 @@ component Cover(c, marker, y) {
+           ZStack(alignment: .topLeading) {
+               ZStack(alignment: .topLeading) {
+                   Player(videoWidth(), videoHeight(), selection()).offset(x: round((editorWidth() - videoWidth()) / 2), y: playerTop())
+          -        Timeline(stripWidth(), timeline(rangeStart), timeline(currentRangeEnd()), timeline(bound(playhead, rangeStart, currentRangeEnd())))
+          +        Timeline(stripWidth(), timeline(rangeStart), timeline(currentRangeEnd()), timeline(normalizedPlayhead()))
+                       .offset(x: round((editorWidth() - stripWidth()) / 2), y: stripTop())
+                   Cover(selection(), round((editorWidth() - stripWidth()) / 2) + timeline(still ?? 0), stripTop())
+               }.frame(width: editorWidth(), height: editorHeight()).layoutDirection(.leftToRight)
+          diff --git a/packages/AvatarEditorUI/Sources/AvatarEditorUI/Loom/avatar.video.mock.json b/packages/AvatarEditorUI/Sources/AvatarEditorUI/Loom/avatar.video.mock.json
+          --- a/packages/AvatarEditorUI/Sources/AvatarEditorUI/Loom/avatar.video.mock.json
+          +++ b/packages/AvatarEditorUI/Sources/AvatarEditorUI/Loom/avatar.video.mock.json
+          @@ -1,4 +1,4 @@
+          -{"width": 720, "height": 580, "state": {"windowWidth": 740, "windowHeight": 600, "backingScale": 2, "renderWidth": 640, "renderHeight": 360, "videoDuration": 12, "caption": "Drag to trim, tap to choose a cover", "filmstrip": {"revision": 1, "count": 8}, "playhead": 0.3, "rangeStart": 0.1, "rangeEnd": 0.7},
+          +{"width": 720, "height": 580, "state": {"windowWidth": 740, "windowHeight": 600, "backingScale": 2, "renderWidth": 640, "renderHeight": 360, "videoDuration": 12, "caption": "Drag to trim, tap to choose a cover", "filmstrip": {"revision": 1, "count": 8}, "playheadSeconds": 3.6, "rangeStart": 0.1, "rangeEnd": 0.7},
+             "scenarios": {
+               "paused": {"state": {"paused": true, "still": 0.4, "preview": "settled", "previewRevision": 1}},
+               "flash": {"state": {"preview": "flash", "previewRevision": 2, "crop": {"x": 120, "y": 40, "side": 200}}},
+          diff --git a/packages/AvatarEditorUI/Sources/AvatarEditorUI/Loom/avatar.video.test.loom b/packages/AvatarEditorUI/Sources/AvatarEditorUI/Loom/avatar.video.test.loom
+          --- a/packages/AvatarEditorUI/Sources/AvatarEditorUI/Loom/avatar.video.test.loom
+          +++ b/packages/AvatarEditorUI/Sources/AvatarEditorUI/Loom/avatar.video.test.loom
+          @@ -188,6 +188,15 @@ test "Playback loops at the left trim even after starting from the cover" {
+               expectCall("ui.request", args: [["playback", 0.25, 0.75, 0.25, true]], count: 1)
+           }
+           
+          +test "Playback seconds are clamped to the current trim" {
+          +    set(videoDuration: 10, rangeStart: 0.2, rangeEnd: 0.6, playheadSeconds: 4)
+          +    expect(abs(normalizedPlayhead() - 0.4) < 0.000001)
+          +    set(playheadSeconds: 1)
+          +    expect(abs(normalizedPlayhead() - 0.2) < 0.000001)
+          +    set(playheadSeconds: 9)
+          +    expect(abs(normalizedPlayhead() - 0.6) < 0.000001)
+          +}
+          +
+           test "The shortest selection can loop again at the end of the video" {
+               set(videoDuration: 4, rangeStart: 0.75, rangeEnd: 1)
+               handle("playbackEnded")
+          @@ -196,7 +205,7 @@ test "The shortest selection can loop again at the end of the video" {
+           }
+           
+           test "Playback ending while a cover loads waits for its own preview" {
+          -    set(previewRequest: 2, preview: "loading", paused: true, seeking: true, resumeAfterPreview: true, playhead: 0.3, still: 0.4)
+          +    set(previewRequest: 2, preview: "loading", paused: true, seeking: true, resumeAfterPreview: true, videoDuration: 10, playheadSeconds: 3, still: 0.4)
+               handle("playbackEnded")
+               handle("previewDone", args: [1, false])
+               expectCall("ui.request", count: 0)
+          @@ -214,7 +223,7 @@ test "A late playback end cannot reopen a discarded clip" {
+           }
+           
+           test "the chosen cover thumbnail says Profile Photo and jumps playback to the still frame" {
+          -    set(videoDuration: 10, rangeStart: 0.1, rangeEnd: 0.9, playhead: 0.2, still: 0.5, preview: "settled")
+          +    set(videoDuration: 10, rangeStart: 0.1, rangeEnd: 0.9, playheadSeconds: 2, still: 0.5, preview: "settled")
+               expect(element("cover").exists)
+               expect(coverButtonName() == "Profile Photo")
+               tap("cover")
+          diff --git a/packages/AvatarEditorUI/Sources/AvatarEditorUI/VideoAvatarLoomController.swift b/packages/AvatarEditorUI/Sources/AvatarEditorUI/VideoAvatarLoomController.swift
+          --- a/packages/AvatarEditorUI/Sources/AvatarEditorUI/VideoAvatarLoomController.swift
+          +++ b/packages/AvatarEditorUI/Sources/AvatarEditorUI/VideoAvatarLoomController.swift
+          @@ -99,13 +99,13 @@ private final class VideoAvatarSession: LoomScreenLibrary {
+               }
+           
+               private func playback(_ trim: VideoAvatarTrim, position: Double, playing: Bool) {
+          -        guard let time = video.seek(to: position, in: trim) else { return }
+          +        guard let time = video.seek(to: position, in: trim), time.isFinite else { return }
+                   let request = requests.begin(.playback)
+          -        screen?.set("playhead", .double(time / video.duration))
+          +        screen?.set("playheadSeconds", .double(time))
+                   guard playing else { return }
+                   video.play(progress: { [weak self] seconds in
+          -            guard let self, self.requests.isLatest(request, .playback), let playhead = trim.playhead(at: seconds, duration: self.video.duration) else { return }
+          -            self.screen?.set("playhead", .double(playhead))
+          +            guard let self, self.requests.isLatest(request, .playback), seconds.isFinite else { return }
+          +            self.screen?.set("playheadSeconds", .double(seconds))
+                   }, ended: { [weak self] in
+                       guard let self, self.requests.isLatest(request, .playback) else { return }
+                       self.screen?.handle("playbackEnded")
+          diff --git a/packages/AvatarEditorUI/Tests/AvatarEditorUITests/FrameSequence/VideoAvatarCommandTests.swift b/packages/AvatarEditorUI/Tests/AvatarEditorUITests/FrameSequence/VideoAvatarCommandTests.swift
+          --- a/packages/AvatarEditorUI/Tests/AvatarEditorUITests/FrameSequence/VideoAvatarCommandTests.swift
+          +++ b/packages/AvatarEditorUI/Tests/AvatarEditorUITests/FrameSequence/VideoAvatarCommandTests.swift
+          @@ -70,12 +70,10 @@ final class VideoAvatarCommandTests: XCTestCase {
+                   XCTAssertNil(command("rewind", []))
+               }
+           
+          -    func testPlayheadStaysInsideTheTrim() {
+          -        let trim = VideoAvatarTrim(start: 0.2, end: 0.6)
+          -        XCTAssertEqual(trim.playhead(at: 4, duration: 10), 0.4)
+          -        XCTAssertEqual(trim.playhead(at: 1, duration: 10), 0.2)
+          -        XCTAssertEqual(trim.playhead(at: 9, duration: 10), 0.6)
+          -        XCTAssertNil(trim.playhead(at: .nan, duration: 10))
+          +    func testPlaybackIgnoresNonFinitePositions() {
+          +        XCTAssertNil(command("playback", [0.2, 0.6, .number(.nan), false]))
+          +        XCTAssertNil(command("playback", [0.2, 0.6, .number(.infinity), false]))
+          +        XCTAssertNil(command("playback", [0.2, 0.6, .number(-.infinity), false]))
+               }
+           
+               func testAPreviewThatDoesNotAnimateIsDoneAtOnce() {
+          diff --git a/packages/LoomTelegram/Tests/LoomTelegramTests/VideoAvatarFlowTests.swift b/packages/LoomTelegram/Tests/LoomTelegramTests/VideoAvatarFlowTests.swift
+          --- a/packages/LoomTelegram/Tests/LoomTelegramTests/VideoAvatarFlowTests.swift
+          +++ b/packages/LoomTelegram/Tests/LoomTelegramTests/VideoAvatarFlowTests.swift
+          @@ -24,10 +24,10 @@ final class VideoAvatarFlowTests: XCTestCase {
+                   XCTAssertEqual(VideoAvatarFlowTests.record(flow.calls[0].arguments[1])?["width"]?.asDouble, 675)
+                   XCTAssertEqual(flow.calls[0].arguments[2].asInt, 9)
+                   flow.assertPlayback(start: 0, end: 0.5, position: 0, playing: true)
+          -        flow.updatePosition?(.double(0.28))
+          +        flow.updatePosition?(.double(5.6))
+                   flow.updateFilmstrip?(.record(["revision": .int(2), "count": .int(9)]))
+                   _ = flow.runtime.flush()
+          -        XCTAssertEqual(flow.number("playhead"), 0.28)
+          +        XCTAssertEqual(flow.number("playheadSeconds"), 5.6)
+                   XCTAssertTrue(flow.images.contains("videoAvatar:thumb:8:2"))
+                   XCTAssertNotNil(flow.element("set"))
+                   XCTAssertNotNil(flow.element("cancel"))
+          @@ -127,7 +127,7 @@ final class VideoAvatarFlowTests: XCTestCase {
+                   try flow.pointer("timeline", "down", x: 185)
+                   try flow.pointer("timeline", "up", x: 185)
+                   XCTAssertEqual(flow.number("still"), 0.5)
+          -        flow.updatePosition?(.double(0.5))
+          +        flow.updatePosition?(.double(5.0))
+                   flow.event("previewDone", [.int(3), .bool(false)])
+                   XCTAssertEqual(flow.runtime.value(of: "preview"), .string("none"))
+                   flow.assertPlayback(start: 0.3, end: 1, position: 0.5, playing: true)
+          @@ -241,7 +241,7 @@ final class VideoAvatarFlowTests: XCTestCase {
+                           self?.calls.append(Call(name: "done", arguments: arguments))
+                       }
+                       runtime = LoomRustSession(document: document, libraries: libraries, trust: .app)
+          -            updatePosition = { [weak runtime] in runtime?.set("playhead", $0) }
+          +            updatePosition = { [weak runtime] in runtime?.set("playheadSeconds", $0) }
+                       updateFilmstrip = { [weak runtime] in runtime?.set("filmstrip", $0) }
+                       runtime.set("videoDuration", .double(duration))
+                       runtime.activateSources()
+          PR_PATCH
+          git diff --exit-code --ignore-submodules=all
+          git apply --check /evidence/pr-9383.patch
+          git apply /evidence/pr-9383.patch
+          sha256sum /evidence/pr-9383.patch > /evidence/pr-patch-sha256.txt
+          git diff --stat > /evidence/pr-patch-stat.txt
           unset TELEGRAM_ENGINE TELEGRAM_RUST_STANDALONE
           python3 -B tools/package-app/package.py --tree packages/TelegramHost --configuration debug /out/Telegram-linux-x86_64
           test -s /out/Telegram-linux-x86_64.tar.gz
-          git diff --exit-code --ignore-submodules=all
+          git apply --reverse --check /evidence/pr-9383.patch
+          ./tools/lint-swift-size | tee /evidence/swift-size.txt
+          tools/loom/loom test packages/AvatarEditorUI/Sources/AvatarEditorUI/Loom/avatar.video.test.loom | tee /evidence/avatar-loom-tests.txt
           sha256sum /out/Telegram-linux-x86_64.tar.gz > /evidence/package-sha256.txt
           BUILD
       - name: Run real client with isolated offline sample
